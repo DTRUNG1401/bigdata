@@ -60,8 +60,8 @@ Streamlit, Plotly
   `$project`, `$lookup`, `$setWindowFields`, `$out`.
 - `allowDiskUse` và giới hạn bộ nhớ của stage.
 - So sánh với `GROUP BY` của SQL.
-- `[CHÈN HÌNH]` Sơ đồ một pipeline mẫu (ví dụ pipeline tính RFM hai tầng
-  `$group`), vẽ các stage nối tiếp nhau.
+- `[CHÈN HÌNH]` Sơ đồ một pipeline mẫu (ví dụ pipeline tính RFM gồm `$match`,
+  `$group` với `$addToSet`, `$project` với `$size`), vẽ các stage nối tiếp nhau.
 
 ### 2.4. Sharding
 - Khái niệm mở rộng ngang; thành phần: shard, `mongos`, config server.

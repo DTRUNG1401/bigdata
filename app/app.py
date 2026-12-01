@@ -366,15 +366,29 @@ def _muc_pheu(mau):
 def _muc_xep_hang(mau):
     """Top danh mục, thương hiệu và sản phẩm theo doanh thu / lượt mua."""
     st.header("Top danh mục, thương hiệu và sản phẩm")
-    tieu_chi_nhan = st.radio(
-        "Xếp hạng theo", ["Doanh thu", "Lượt mua"], horizontal=True
-    )
+    cot_chon = st.columns(2)
+    with cot_chon[0]:
+        tieu_chi_nhan = st.radio(
+            "Xếp hạng theo", ["Doanh thu", "Lượt mua"], horizontal=True
+        )
+    with cot_chon[1]:
+        muc_nhan = st.radio(
+            "Mức danh mục", ["Chi tiết", "Ngành hàng (cấp 1)"],
+            horizontal=True,
+        )
     tieu_chi = "revenue" if tieu_chi_nhan == "Doanh thu" else "purchases"
     ten_gia_tri = tieu_chi_nhan
     bo_loc = {"metric": tieu_chi}
+    cap_1 = muc_nhan.startswith("Ngành")
+    # Bản chạy cũ chưa có trường level thì coi như danh mục chi tiết
+    bo_loc_dm = {
+        **bo_loc,
+        "level": "main" if cap_1 else {"$ne": "main"},
+    }
+    ten_muc = "ngành hàng" if cap_1 else "danh mục"
 
     danh_muc = pd.DataFrame(
-        truy_van(COL_STATS_TOP_CATEGORIES, bo_loc, [("rank", 1)])
+        truy_van(COL_STATS_TOP_CATEGORIES, bo_loc_dm, [("rank", 1)])
     )
     thuong_hieu = pd.DataFrame(
         truy_van(COL_STATS_TOP_BRANDS, bo_loc, [("rank", 1)])
@@ -385,7 +399,7 @@ def _muc_xep_hang(mau):
 
     trai, phai = st.columns(2)
     with trai:
-        st.subheader("Top 20 danh mục")
+        st.subheader(f"Top 20 {ten_muc}" if not cap_1 else "Top ngành hàng")
         st.plotly_chart(
             ve_cot_ngang(danh_muc, "category_code", tieu_chi, ten_gia_tri,
                          mau["chinh"], mau),
@@ -397,13 +411,13 @@ def _muc_xep_hang(mau):
                          mau["chinh"], mau),
         )
 
-    with st.expander("Xem dạng bảng (danh mục, thương hiệu)"):
+    with st.expander(f"Xem dạng bảng ({ten_muc}, thương hiệu)"):
         t1, t2 = st.columns(2)
         with t1:
             hien_bang(danh_muc.rename(columns={
-                "rank": "Hạng", "category_code": "Danh mục",
+                "rank": "Hạng", "category_code": ten_muc.capitalize(),
                 "revenue": "Doanh thu", "purchases": "Lượt mua"
-            }).drop(columns="metric"))
+            }).drop(columns=["metric", "level"], errors="ignore"))
         with t2:
             hien_bang(thuong_hieu.rename(columns={
                 "rank": "Hạng", "brand": "Thương hiệu",
@@ -603,6 +617,57 @@ def lay_tuong_tac_gan_day(user_id):
     })
 
 
+def form_tra_cuu(khoa, nhan_nhap, vi_du, nhan_chon, tuy_chon, nhan_nut,
+                 ten_ma, ma_tu_lua_chon=None, huong_dan=""):
+    """Form nhập mã (hoặc chọn nhanh) kèm nút bấm; trả về mã đã gửi gần nhất.
+
+    Kết quả được nhớ trong ``st.session_state`` nên không mất khi trang chạy
+    lại vì một thao tác khác.
+
+    Args:
+        khoa: Khoá định danh form và giá trị trong session_state.
+        nhan_nhap: Nhãn ô nhập mã.
+        vi_du: Mã ví dụ hiển thị trong ô nhập.
+        nhan_chon: Nhãn ô chọn nhanh.
+        tuy_chon: Danh sách lựa chọn nhanh.
+        nhan_nut: Chữ trên nút gửi.
+        ten_ma: Tên mã (dùng trong thông báo lỗi).
+        ma_tu_lua_chon: Hàm đổi lựa chọn nhanh thành mã (mặc định giữ
+            nguyên).
+        huong_dan: Hướng dẫn hiện khi chưa có mã nào được gửi.
+
+    Returns:
+        Mã (số nguyên) hoặc None nếu chưa có mã hợp lệ.
+    """
+    with st.form(f"form_{khoa}"):
+        trai, phai = st.columns(2)
+        with trai:
+            nhap = st.text_input(nhan_nhap, placeholder=f"ví dụ: {vi_du}")
+        with phai:
+            chon = st.selectbox(
+                nhan_chon, options=tuy_chon, index=None,
+                placeholder="Chọn từ danh sách",
+            )
+        da_bam = st.form_submit_button(nhan_nut)
+
+    co_loi = False
+    if da_bam:
+        st.session_state[khoa] = None
+        if nhap.strip():
+            try:
+                st.session_state[khoa] = int(nhap.strip())
+            except ValueError:
+                co_loi = True
+                st.error(f"{ten_ma} phải là một số nguyên, ví dụ {vi_du}.")
+        elif chon is not None:
+            doi = ma_tu_lua_chon or (lambda x: x)
+            st.session_state[khoa] = doi(chon)
+    ma = st.session_state.get(khoa)
+    if ma is None and not co_loi:
+        st.info(huong_dan)
+    return ma
+
+
 def _nguong_toi_thieu_user():
     """Ngưỡng tương tác tối thiểu đã dùng ở lần huấn luyện gần nhất."""
     lan_cuoi = lay_mot(COL_MODEL_METRICS, None, [("created_at", -1)])
@@ -620,28 +685,15 @@ def trang_goi_y():
         hien_chua_co_du_lieu("python src/run_pipeline.py --drop")
         return
 
-    trai, phai = st.columns(2)
-    with trai:
-        nhap = st.text_input(
-            "Nhập user_id", placeholder="ví dụ: 512345678",
-        )
-    with phai:
-        chon = st.selectbox(
-            "…hoặc chọn nhanh một người dùng có gợi ý",
-            options=mau_ngau_nhien(COL_RECOMMENDATIONS, "user_id"),
-            index=None, placeholder="Chọn user_id",
-        )
-
-    if nhap.strip():
-        try:
-            user_id = int(nhap.strip())
-        except ValueError:
-            st.error("user_id phải là một số nguyên, ví dụ 512345678.")
-            return
-    elif chon is not None:
-        user_id = chon
-    else:
-        st.info("Hãy nhập user_id hoặc chọn một người dùng ở trên.")
+    user_id = form_tra_cuu(
+        "goi_y_user", "Nhập user_id", "512345678",
+        "…hoặc chọn nhanh một người dùng có gợi ý",
+        mau_ngau_nhien(COL_RECOMMENDATIONS, "user_id"), "Xem gợi ý",
+        "user_id",
+        huong_dan="Hãy nhập user_id hoặc chọn một người dùng, "
+                  "rồi bấm Xem gợi ý.",
+    )
+    if user_id is None:
         return
 
     so_su_kien = dem_su_kien_user(user_id)
@@ -658,6 +710,7 @@ def trang_goi_y():
     else:
         hien_bang(
             lich_su,
+            height=35 * (len(lich_su) + 1) + 3,  # hiện đủ các dòng
             column_config={
                 "Giá": st.column_config.NumberColumn("Giá", format="%.2f")
             },
@@ -709,25 +762,14 @@ def trang_san_pham_tuong_tu():
             sp["product_id"]
         for sp in pho_bien
     }
-    trai, phai = st.columns(2)
-    with trai:
-        nhap = st.text_input("Nhập product_id", placeholder="ví dụ: 1004767")
-    with phai:
-        chon = st.selectbox(
-            "…hoặc chọn nhanh một sản phẩm phổ biến",
-            options=list(nhan_chon), index=None, placeholder="Chọn sản phẩm",
-        )
-
-    if nhap.strip():
-        try:
-            product_id = int(nhap.strip())
-        except ValueError:
-            st.error("product_id phải là một số nguyên, ví dụ 1004767.")
-            return
-    elif chon is not None:
-        product_id = nhan_chon[chon]
-    else:
-        st.info("Hãy nhập product_id hoặc chọn một sản phẩm ở trên.")
+    product_id = form_tra_cuu(
+        "tuong_tu_san_pham", "Nhập product_id", "1004767",
+        "…hoặc chọn nhanh một sản phẩm phổ biến", list(nhan_chon),
+        "Xem sản phẩm", "product_id", ma_tu_lua_chon=nhan_chon.get,
+        huong_dan="Hãy nhập product_id hoặc chọn một sản phẩm, "
+                  "rồi bấm Xem sản phẩm.",
+    )
+    if product_id is None:
         return
 
     thong_tin = lay_mot(COL_PRODUCTS, {"product_id": product_id})
@@ -907,7 +949,7 @@ def main():
         st.title("🛒 E-commerce")
         st.caption("Phân tích dữ liệu thương mại điện tử & hệ thống gợi ý "
                    "sản phẩm")
-        ten_trang = st.radio("Trang", list(TRANG))
+        ten_trang = st.radio("Chức năng", list(TRANG))
         if st.button("Làm mới dữ liệu"):
             st.cache_data.clear()
             st.rerun()

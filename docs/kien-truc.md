@@ -123,7 +123,7 @@ Mỗi collection được ghi đè hoàn toàn mỗi lần chạy `analysis.py`.
 |---|---|---|
 | `stats_overview` | 1 | Tổng sự kiện, người dùng, sản phẩm, phiên, doanh thu |
 | `stats_funnel` | 1 | Số view/cart/purchase và các tỷ lệ chuyển đổi |
-| `stats_top_categories` | 40 | Top 20 danh mục theo doanh thu + top 20 theo lượt mua |
+| `stats_top_categories` | 2 mức x 2 tiêu chí x 20 | Top 20 danh mục chi tiết (`level: detail`) và top ngành hàng cấp 1 (`level: main`), mỗi mức theo doanh thu và theo lượt mua |
 | `stats_top_brands` | 40 | Tương tự, theo thương hiệu |
 | `stats_top_products` | 40 | Tương tự, theo sản phẩm |
 | `stats_by_hour` | 24 | Sự kiện và doanh thu theo giờ trong ngày (UTC) |
@@ -160,9 +160,10 @@ Mỗi collection được ghi đè hoàn toàn mỗi lần chạy `analysis.py`.
 ```jsonc
 // stats_top_categories (tương tự stats_top_brands, stats_top_products)
 {
+  "level": "detail",            // chỉ stats_top_categories; "main" = ngành hàng cấp 1
   "metric": "revenue",          // hoặc "purchases"
   "rank": 1,
-  "category_code": "computers.notebook",
+  "category_code": "computers.notebook",   // level main: "computers"
   "revenue": 157063.59,
   "purchases": 186
 }
@@ -199,17 +200,20 @@ Mỗi collection được ghi đè hoàn toàn mỗi lần chạy `analysis.py`.
 
 Cách tính RFM:
 
-- **Recency**: số ngày từ lần mua gần nhất đến ngày sau sự kiện cuối cùng của
-  dữ liệu.
-- **Frequency**: số phiên (`user_session`) có phát sinh mua hàng - gom hai tầng
-  `(user, phiên)` rồi `user` ngay trong aggregation.
+- **Recency**: số ngày từ lần mua gần nhất của khách đến ngày sau lần mua
+  cuối cùng trong toàn bộ dữ liệu.
+- **Frequency**: số phiên (`user_session`) có phát sinh mua hàng, đếm bằng
+  `$addToSet` và `$size` ngay trong aggregation (một lần mua có thể gồm nhiều
+  sản phẩm).
 - **Monetary**: tổng giá trị các đơn mua.
-- Điểm 1-5 chấm bằng phân vị (`pd.qcut`) trên thứ hạng. Frequency trùng nhau
-  rất nhiều (đa số khách chỉ mua một phiên) nên các khách cùng Frequency được
-  phân biệt tiếp bằng Monetary để luôn chia được đủ 5 nhóm.
-- Nhóm khách hàng xét lần lượt: **VIP** (R, F, M >= 4) -> **trung thành**
-  (R >= 3 và F >= 4) -> **tiềm năng** (R >= 4) -> **cần chăm sóc** (R = 3,
-  hoặc R <= 2 nhưng F >= 4) -> **sắp rời bỏ** (còn lại).
+- Chấm điểm 1-5: **R** và **M** chia 5 mức theo phân vị (`pd.qcut` trên thứ
+  hạng, Recency càng nhỏ điểm càng cao); **F** dùng ngưỡng cố định (1, 2, 3,
+  4 - 5, từ 6 phiên trở lên) vì trong một tháng đa số khách chỉ mua 1-2 phiên,
+  chia theo phân vị sẽ xếp các khách cùng Frequency vào những mức điểm khác
+  nhau. Điểm được tính trên giá trị chưa làm tròn.
+- Nhóm khách hàng xét lần lượt, nhóm đầu tiên thỏa điều kiện được chọn:
+  **VIP** (R >= 4, F >= 3, M >= 4) -> **trung thành** (F >= 3) -> **tiềm
+  năng** (R >= 4) -> **sắp rời bỏ** (R <= 2) -> **cần chăm sóc** (còn lại).
 
 ### Nhóm kết quả mô hình
 

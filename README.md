@@ -284,12 +284,13 @@ streamlit run app/app.py
 Trình duyệt tự mở <http://localhost:8501>. Bốn trang trên sidebar:
 
 1. **Tổng quan & phân tích**: thẻ số liệu, phễu chuyển đổi, top danh mục và
-   thương hiệu, hành vi theo giờ/thứ, phân nhóm khách hàng RFM.
-2. **Gợi ý cho người dùng**: nhập hoặc chọn `user_id` để xem 20 tương tác gần
-   nhất và 10 sản phẩm được gợi ý. Người dùng chưa có trong hệ thống được
+   thương hiệu (chọn mức danh mục chi tiết hoặc ngành hàng cấp 1), hành vi
+   theo giờ/thứ, phân nhóm khách hàng RFM.
+2. **Gợi ý cho người dùng**: nhập hoặc chọn `user_id` rồi bấm **Xem gợi ý** để
+   xem 20 tương tác gần nhất và 10 sản phẩm được gợi ý. Người dùng chưa có trong hệ thống được
    hiển thị sản phẩm phổ biến kèm ghi chú *cold-start*.
-3. **Sản phẩm tương tự**: nhập `product_id` để xem thông tin sản phẩm và 10 sản
-   phẩm tương tự.
+3. **Sản phẩm tương tự**: nhập `product_id` rồi bấm **Xem sản phẩm** để xem
+   thông tin sản phẩm và 10 sản phẩm tương tự.
 4. **Đánh giá mô hình**: so sánh ALS với baseline, tham số và thời gian huấn
    luyện, lịch sử các lần huấn luyện.
 
