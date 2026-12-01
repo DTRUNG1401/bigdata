@@ -191,8 +191,12 @@ def phan_tich_pheu(db):
 
 
 # --- 3. Bảng xếp hạng danh mục / thương hiệu / sản phẩm ----------------------
-def phan_tich_xep_hang(db, truong, ten_collection, truong_them=()):
-    """Top 20 theo doanh thu và theo lượt mua của một chiều phân tích.
+# Ngành hàng cấp 1: phần đứng trước dấu chấm đầu tiên của category_code
+NGANH_HANG_CAP_1 = {"$arrayElemAt": [{"$split": ["$category_code", "."]}, 0]}
+
+
+def _xep_hang(db, truong, bieu_thuc_nhom=None, truong_them=()):
+    """Tính top 20 theo doanh thu và theo lượt mua của một chiều phân tích.
 
     Chỉ xét sự kiện ``purchase``. Mỗi tài liệu kết quả có ``metric``
     ("revenue" hoặc "purchases"), ``rank`` (1..20), giá trị của ``truong``,
@@ -201,15 +205,19 @@ def phan_tich_xep_hang(db, truong, ten_collection, truong_them=()):
     Args:
         db: Đối tượng database.
         truong: Trường nhóm (category_code, brand hoặc product_id).
-        ten_collection: Collection đích.
+        bieu_thuc_nhom: Biểu thức nhóm thay cho ``$<truong>`` (ví dụ lấy
+            ngành hàng cấp 1 từ category_code). Mặc định nhóm theo ``truong``.
         truong_them: Các trường mô tả thêm (lấy bằng $max, bỏ qua null).
+
+    Returns:
+        Danh sách tài liệu (chưa lưu vào MongoDB).
     """
     loc = [{"$match": {"event_type": "purchase"}}]
     if truong != "product_id":  # danh mục/thương hiệu rỗng không có ý nghĩa
         loc.append({"$match": {truong: {"$ne": None}}})
     nhom = {
         "$group": {
-            "_id": f"${truong}",
+            "_id": bieu_thuc_nhom or f"${truong}",
             "revenue": {"$sum": {"$ifNull": ["$price", 0]}},
             "purchases": {"$sum": 1},
             **{t: {"$max": f"${t}"} for t in truong_them},
@@ -236,7 +244,29 @@ def phan_tich_xep_hang(db, truong, ten_collection, truong_them=()):
         ket_qua = chay_pipeline(db[COL_EVENTS], pipeline)
         for hang, dong in enumerate(ket_qua, 1):
             tai_lieu.append({"metric": tieu_chi, "rank": hang, **dong})
+    return tai_lieu
+
+
+def phan_tich_xep_hang(db, truong, ten_collection, truong_them=()):
+    """Top 20 theo doanh thu và lượt mua; lưu vào ``ten_collection``."""
+    tai_lieu = _xep_hang(db, truong, truong_them=truong_them)
     luu_ket_qua(db, ten_collection, tai_lieu)
+    return tai_lieu
+
+
+def phan_tich_danh_muc(db):
+    """Top 20 danh mục ở hai mức, lưu vào ``stats_top_categories``.
+
+    Mỗi tài liệu có thêm trường ``level``: ``"detail"`` là category_code đầy
+    đủ (ví dụ electronics.smartphone), ``"main"`` là ngành hàng cấp 1 (ví dụ
+    electronics) lấy bằng ``$split`` và ``$arrayElemAt``.
+    """
+    chi_tiet = _xep_hang(db, "category_code")
+    cap_1 = _xep_hang(db, "category_code", NGANH_HANG_CAP_1)
+    tai_lieu = [{"level": "detail", **d} for d in chi_tiet] + [
+        {"level": "main", **d} for d in cap_1
+    ]
+    luu_ket_qua(db, COL_STATS_TOP_CATEGORIES, tai_lieu)
     return tai_lieu
 
 
@@ -307,106 +337,100 @@ def phan_tich_theo_thu(db):
 
 
 # --- 5. Phân nhóm khách hàng RFM ---------------------------------------------
-def cham_diem_phan_vi(thu_tu, so_nhom=5):
-    """Chấm điểm 1..so_nhom theo phân vị bằng ``pd.qcut``.
+# Ngưỡng Frequency cố định (1, 2, 3, 4-5, từ 6 phiên trở lên): trong một tháng
+# số phiên mua của mỗi khách rất ít và trùng nhau nhiều, chia theo phân vị sẽ
+# xếp các khách cùng Frequency vào những mức điểm khác nhau.
+NGUONG_FREQUENCY = [0, 1, 2, 3, 5, float("inf")]
+
+
+def cham_diem_phan_vi(gia_tri, nhan):
+    """Chấm điểm theo phân vị bằng ``pd.qcut`` trên thứ hạng của giá trị.
+
+    Dùng ``rank(method="first")`` để các giá trị trùng nhau vẫn chia được đủ
+    số nhóm phân vị.
 
     Args:
-        thu_tu: Series thứ hạng (1..n, không trùng); thứ hạng càng lớn càng
-            tốt. Dùng thứ hạng thay cho giá trị gốc để ``qcut`` luôn chia
-            được đủ số nhóm dù có nhiều giá trị trùng nhau.
-        so_nhom: Số nhóm điểm (mặc định 5).
+        gia_tri: Series giá trị cần chấm điểm.
+        nhan: Điểm của từng nhóm phân vị, theo thứ tự từ nhóm có giá trị nhỏ
+            nhất đến lớn nhất (ví dụ [1, 2, 3, 4, 5]).
 
     Returns:
-        Series số nguyên 1..so_nhom; 5 là tốt nhất.
+        Series số nguyên là điểm của từng phần tử.
     """
-    n = len(thu_tu)
-    if n < so_nhom:  # quá ít khách để qcut chia nhóm: chia đều theo hạng
-        return np.ceil(thu_tu * so_nhom / n).astype(int)
-    return pd.qcut(thu_tu, so_nhom, labels=range(1, so_nhom + 1)).astype(int)
+    thu_hang = gia_tri.rank(method="first")
+    so_nhom = len(nhan)
+    if len(thu_hang) < so_nhom:  # quá ít khách để qcut: chia đều theo hạng
+        chi_so = np.ceil(thu_hang * so_nhom / len(thu_hang)).astype(int) - 1
+        return pd.Series(np.asarray(nhan)[chi_so], index=gia_tri.index)
+    return pd.qcut(thu_hang, so_nhom, labels=nhan).astype(int)
 
 
 def phan_nhom_rfm(df):
     """Thêm điểm R, F, M (1-5) và nhóm khách hàng vào bảng RFM.
 
-    * Recency càng nhỏ (mới mua gần đây) càng tốt.
-    * Frequency (số phiên có mua) và Monetary (tổng chi tiêu) càng lớn càng
-      tốt. Frequency trùng nhau rất nhiều (đa số khách chỉ mua 1 phiên) nên
-      khi xếp hạng, các khách cùng Frequency được phân biệt tiếp bằng
-      Monetary.
+    * R: Recency chia 5 mức theo phân vị, càng nhỏ (mua gần đây) điểm càng
+      cao.
+    * F: Frequency (số phiên có mua) chấm theo ngưỡng cố định 1, 2, 3,
+      4 - 5, từ 6 trở lên.
+    * M: Monetary (tổng chi tiêu) chia 5 mức theo phân vị, càng lớn điểm
+      càng cao.
 
-    Quy tắc nhóm (xét lần lượt từ trên xuống):
-        * Khách VIP           : R >= 4, F >= 4 và M >= 4
-        * Khách trung thành   : R >= 3 và F >= 4
-        * Khách tiềm năng     : R >= 4 (mới mua nhưng chưa thường xuyên)
-        * Khách cần chăm sóc  : R = 3, hoặc R <= 2 nhưng từng mua nhiều
-        * Khách sắp rời bỏ    : còn lại (lâu không mua và ít mua)
+    Quy tắc nhóm (xét lần lượt từ trên xuống, nhóm đầu tiên thỏa điều kiện
+    được chọn):
+        * Khách VIP           : R >= 4, F >= 3 và M >= 4
+        * Khách trung thành   : F >= 3
+        * Khách tiềm năng     : R >= 4
+        * Khách sắp rời bỏ    : R <= 2
+        * Khách cần chăm sóc  : các trường hợp còn lại
     """
     df = df.copy()
-    n = len(df)
-
-    def xep_hang(*khoa_sap_xep):
-        """Thứ hạng 1..n theo các khoá (khoá cuối cùng là khoá chính)."""
-        thu_tu = np.empty(n, dtype=np.int64)
-        thu_tu[np.lexsort(khoa_sap_xep)] = np.arange(1, n + 1)
-        return pd.Series(thu_tu, index=df.index)
-
-    recency = df["recency_days"].to_numpy()
-    tan_suat = df["frequency"].to_numpy()
-    chi_tieu = df["monetary"].to_numpy()
-    # lexsort: khoá cuối là khoá chính. Recency nhỏ -> hạng cao (đảo dấu).
-    df["r_score"] = cham_diem_phan_vi(xep_hang(-recency))
-    df["f_score"] = cham_diem_phan_vi(xep_hang(chi_tieu, tan_suat))
-    df["m_score"] = cham_diem_phan_vi(xep_hang(chi_tieu))
+    df["r_score"] = cham_diem_phan_vi(df["recency_days"], [5, 4, 3, 2, 1])
+    df["m_score"] = cham_diem_phan_vi(df["monetary"], [1, 2, 3, 4, 5])
+    df["f_score"] = pd.cut(
+        df["frequency"], NGUONG_FREQUENCY, labels=[1, 2, 3, 4, 5]
+    ).astype(int)
 
     r, f, m = df["r_score"], df["f_score"], df["m_score"]
     df["segment"] = np.select(
         [
-            (r >= 4) & (f >= 4) & (m >= 4),
-            (r >= 3) & (f >= 4),
+            (r >= 4) & (f >= 3) & (m >= 4),
+            f >= 3,
             r >= 4,
-            (r >= 3) | (f >= 4),
+            r <= 2,
         ],
-        [NHOM_VIP, NHOM_TRUNG_THANH, NHOM_TIEM_NANG, NHOM_CAN_CHAM_SOC],
-        default=NHOM_SAP_ROI_BO,
+        [NHOM_VIP, NHOM_TRUNG_THANH, NHOM_TIEM_NANG, NHOM_SAP_ROI_BO],
+        default=NHOM_CAN_CHAM_SOC,
     )
-    df["rfm_score"] = (
-        r.astype(str) + f.astype(str) + m.astype(str)
-    )
+    df["rfm_score"] = r.astype(str) + f.astype(str) + m.astype(str)
     return df
 
 
 def phan_tich_rfm(db):
     """Tính RFM cho mọi user có mua hàng; lưu ``stats_rfm`` và tóm tắt.
 
-    * Recency  : số ngày từ lần mua gần nhất đến ngày sau sự kiện cuối cùng.
-    * Frequency: số phiên (user_session) có phát sinh mua hàng.
+    * Recency  : số ngày từ lần mua gần nhất của khách đến ngày sau lần mua
+      cuối cùng trong toàn bộ dữ liệu.
+    * Frequency: số phiên (user_session) có phát sinh mua hàng, đếm bằng
+      ``$addToSet`` và ``$size`` (một lần mua có thể gồm nhiều sản phẩm).
     * Monetary : tổng giá trị các đơn mua.
     """
-    events = db[COL_EVENTS]
-    ngay_cuoi = chay_pipeline(
-        events,
-        [{"$group": {"_id": None, "last": {"$max": "$event_time"}}}],
-    )[0]["last"]
-    moc_tinh = ngay_cuoi + timedelta(days=1)
-
-    # Gom 2 tầng: (user, phiên) -> user, để Frequency = số phiên có mua
     ket_qua = chay_pipeline(
-        events,
+        db[COL_EVENTS],
         [
             {"$match": {"event_type": "purchase"}},
             {
                 "$group": {
-                    "_id": {"user_id": "$user_id", "session": "$user_session"},
-                    "revenue": {"$sum": {"$ifNull": ["$price", 0]}},
+                    "_id": "$user_id",
                     "last_purchase": {"$max": "$event_time"},
+                    "sessions": {"$addToSet": "$user_session"},
+                    "monetary": {"$sum": {"$ifNull": ["$price", 0]}},
                 }
             },
             {
-                "$group": {
-                    "_id": "$_id.user_id",
-                    "frequency": {"$sum": 1},
-                    "monetary": {"$sum": "$revenue"},
-                    "last_purchase": {"$max": "$last_purchase"},
+                "$project": {
+                    "last_purchase": 1,
+                    "monetary": 1,
+                    "frequency": {"$size": "$sessions"},
                 }
             },
         ],
@@ -420,12 +444,14 @@ def phan_tich_rfm(db):
     # về thay đổi giữa các lần chạy, làm khách bằng điểm nhau bị xếp khác nhau
     df = pd.DataFrame(ket_qua).rename(columns={"_id": "user_id"})
     df = df.sort_values("user_id").reset_index(drop=True)
+    df["last_purchase"] = pd.to_datetime(df["last_purchase"])
+    moc_tinh = df["last_purchase"].max() + timedelta(days=1)
     df["recency_days"] = (
-        (moc_tinh - pd.to_datetime(df["last_purchase"])).dt.total_seconds()
-        / 86_400
-    ).round(2)
+        (moc_tinh - df["last_purchase"]).dt.total_seconds() / 86_400
+    )
+    df = phan_nhom_rfm(df)  # chấm điểm trên giá trị chưa làm tròn
+    df["recency_days"] = df["recency_days"].round(2)
     df["monetary"] = df["monetary"].round(2)
-    df = phan_nhom_rfm(df)
 
     cot = [
         "user_id", "recency_days", "frequency", "monetary",
@@ -520,12 +546,7 @@ def chay_tat_ca(db=None):
     cac_buoc = [
         ("Tổng quan", phan_tich_tong_quan),
         ("Phễu chuyển đổi", phan_tich_pheu),
-        (
-            "Top danh mục",
-            lambda d: phan_tich_xep_hang(
-                d, "category_code", COL_STATS_TOP_CATEGORIES
-            ),
-        ),
+        ("Top danh mục", phan_tich_danh_muc),
         (
             "Top thương hiệu",
             lambda d: phan_tich_xep_hang(d, "brand", COL_STATS_TOP_BRANDS),
