@@ -1,23 +1,11 @@
-"""Phân tích dữ liệu hành vi bằng aggregation pipeline của MongoDB.
-
-Mọi phép tính nặng đều chạy trong MongoDB (``allowDiskUse=True`` để không
-bị giới hạn 100MB bộ nhớ mỗi stage). Kết quả được lưu thành các collection
-``stats_*`` để dashboard Streamlit đọc trực tiếp:
-
-    stats_overview, stats_funnel, stats_top_categories, stats_top_brands,
-    stats_top_products, stats_by_hour, stats_by_weekday, stats_rfm,
-    stats_rfm_summary
-
-Cách dùng:
-    python src/analysis.py
-"""
+"""Phân tích dữ liệu hành vi bằng aggregation pipeline của MongoDB."""
 
 import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-if __package__ in (None, ""):  # chạy trực tiếp: python src/analysis.py
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
@@ -51,7 +39,6 @@ NHAN_THU = {
     7: "Chủ Nhật",
 }
 
-# Các nhóm khách hàng RFM, theo thứ tự hiển thị
 NHOM_VIP = "Khách VIP"
 NHOM_TRUNG_THANH = "Khách trung thành"
 NHOM_TIEM_NANG = "Khách tiềm năng"
@@ -66,21 +53,14 @@ THU_TU_NHOM = [
 ]
 
 
-# --- Hàm hỗ trợ --------------------------------------------------------------
+# Hàm hỗ trợ
 def chay_pipeline(collection, pipeline):
     """Chạy aggregation pipeline (cho phép dùng đĩa) và trả về list kết quả."""
     return list(collection.aggregate(pipeline, allowDiskUse=True))
 
 
 def luu_ket_qua(db, ten_collection, tai_lieu, cac_index=()):
-    """Ghi đè một collection kết quả bằng danh sách tài liệu mới.
-
-    Args:
-        db: Đối tượng database.
-        ten_collection: Tên collection đích.
-        tai_lieu: Danh sách dict cần ghi.
-        cac_index: Các tuple (trường, unique) cần tạo index.
-    """
+    """Ghi đè một collection kết quả bằng danh sách tài liệu mới."""
     collection = db[ten_collection]
     collection.drop()
     for vi_tri in range(0, len(tai_lieu), BATCH_GHI):
@@ -115,9 +95,9 @@ def _dem_phan_biet(events, truong):
     return ket_qua[0]["n"] if ket_qua else 0
 
 
-# --- 1. Tổng quan ------------------------------------------------------------
+# 1. Tổng quan
 def phan_tich_tong_quan(db):
-    """Tính các chỉ số tổng quan và lưu vào ``stats_overview``."""
+    """Tính các chỉ số tổng quan và lưu vào stats_overview."""
     events = db[COL_EVENTS]
     tong = chay_pipeline(
         events,
@@ -148,9 +128,9 @@ def phan_tich_tong_quan(db):
     return tai_lieu
 
 
-# --- 2. Phễu chuyển đổi ------------------------------------------------------
+# 2. Phễu chuyển đổi
 def phan_tich_pheu(db):
-    """Tính phễu view -> cart -> purchase và lưu vào ``stats_funnel``."""
+    """Tính phễu view -> cart -> purchase và lưu vào stats_funnel."""
 
     def ty_le(tu, den):
         return {
@@ -190,30 +170,13 @@ def phan_tich_pheu(db):
     return ket_qua
 
 
-# --- 3. Bảng xếp hạng danh mục / thương hiệu / sản phẩm ----------------------
-# Ngành hàng cấp 1: phần đứng trước dấu chấm đầu tiên của category_code
 NGANH_HANG_CAP_1 = {"$arrayElemAt": [{"$split": ["$category_code", "."]}, 0]}
 
 
 def _xep_hang(db, truong, bieu_thuc_nhom=None, truong_them=()):
-    """Tính top 20 theo doanh thu và theo lượt mua của một chiều phân tích.
-
-    Chỉ xét sự kiện ``purchase``. Mỗi tài liệu kết quả có ``metric``
-    ("revenue" hoặc "purchases"), ``rank`` (1..20), giá trị của ``truong``,
-    ``revenue`` và ``purchases``.
-
-    Args:
-        db: Đối tượng database.
-        truong: Trường nhóm (category_code, brand hoặc product_id).
-        bieu_thuc_nhom: Biểu thức nhóm thay cho ``$<truong>`` (ví dụ lấy
-            ngành hàng cấp 1 từ category_code). Mặc định nhóm theo ``truong``.
-        truong_them: Các trường mô tả thêm (lấy bằng $max, bỏ qua null).
-
-    Returns:
-        Danh sách tài liệu (chưa lưu vào MongoDB).
-    """
+    """Tính top 20 theo doanh thu và theo lượt mua của một chiều phân tích."""
     loc = [{"$match": {"event_type": "purchase"}}]
-    if truong != "product_id":  # danh mục/thương hiệu rỗng không có ý nghĩa
+    if truong != "product_id":
         loc.append({"$match": {truong: {"$ne": None}}})
     nhom = {
         "$group": {
@@ -248,19 +211,14 @@ def _xep_hang(db, truong, bieu_thuc_nhom=None, truong_them=()):
 
 
 def phan_tich_xep_hang(db, truong, ten_collection, truong_them=()):
-    """Top 20 theo doanh thu và lượt mua; lưu vào ``ten_collection``."""
+    """Top 20 theo doanh thu và lượt mua; lưu vào ten_collection."""
     tai_lieu = _xep_hang(db, truong, truong_them=truong_them)
     luu_ket_qua(db, ten_collection, tai_lieu)
     return tai_lieu
 
 
 def phan_tich_danh_muc(db):
-    """Top 20 danh mục ở hai mức, lưu vào ``stats_top_categories``.
-
-    Mỗi tài liệu có thêm trường ``level``: ``"detail"`` là category_code đầy
-    đủ (ví dụ electronics.smartphone), ``"main"`` là ngành hàng cấp 1 (ví dụ
-    electronics) lấy bằng ``$split`` và ``$arrayElemAt``.
-    """
+    """Top 20 danh mục ở hai mức, lưu vào stats_top_categories."""
     chi_tiet = _xep_hang(db, "category_code")
     cap_1 = _xep_hang(db, "category_code", NGANH_HANG_CAP_1)
     tai_lieu = [{"level": "detail", **d} for d in chi_tiet] + [
@@ -270,19 +228,11 @@ def phan_tich_danh_muc(db):
     return tai_lieu
 
 
-# --- 4. Phân bố theo giờ và theo thứ -----------------------------------------
+# 4. Phân bố theo giờ và theo thứ
 def _phan_tich_theo_thoi_gian(
     db, bieu_thuc_nhom, ten_collection, truong, day_du
 ):
-    """Gom số sự kiện và doanh thu theo một đơn vị thời gian.
-
-    Args:
-        db: Đối tượng database.
-        bieu_thuc_nhom: Biểu thức lấy giờ/thứ từ ``event_time``.
-        ten_collection: Collection đích.
-        truong: Tên trường khoá trong tài liệu kết quả ("hour"/"weekday").
-        day_du: Danh sách mọi giá trị khoá có thể có (để bù giá trị 0).
-    """
+    """Gom số sự kiện và doanh thu theo một đơn vị thời gian."""
     ket_qua = chay_pipeline(
         db[COL_EVENTS],
         [
@@ -336,53 +286,22 @@ def phan_tich_theo_thu(db):
     )
 
 
-# --- 5. Phân nhóm khách hàng RFM ---------------------------------------------
-# Ngưỡng Frequency cố định (1, 2, 3, 4-5, từ 6 phiên trở lên): trong một tháng
-# số phiên mua của mỗi khách rất ít và trùng nhau nhiều, chia theo phân vị sẽ
-# xếp các khách cùng Frequency vào những mức điểm khác nhau.
+# 5. Phân nhóm khách hàng RFM
 NGUONG_FREQUENCY = [0, 1, 2, 3, 5, float("inf")]
 
 
 def cham_diem_phan_vi(gia_tri, nhan):
-    """Chấm điểm theo phân vị bằng ``pd.qcut`` trên thứ hạng của giá trị.
-
-    Dùng ``rank(method="first")`` để các giá trị trùng nhau vẫn chia được đủ
-    số nhóm phân vị.
-
-    Args:
-        gia_tri: Series giá trị cần chấm điểm.
-        nhan: Điểm của từng nhóm phân vị, theo thứ tự từ nhóm có giá trị nhỏ
-            nhất đến lớn nhất (ví dụ [1, 2, 3, 4, 5]).
-
-    Returns:
-        Series số nguyên là điểm của từng phần tử.
-    """
+    """Chấm điểm theo phân vị bằng pd.qcut trên thứ hạng của giá trị."""
     thu_hang = gia_tri.rank(method="first")
     so_nhom = len(nhan)
-    if len(thu_hang) < so_nhom:  # quá ít khách để qcut: chia đều theo hạng
+    if len(thu_hang) < so_nhom:
         chi_so = np.ceil(thu_hang * so_nhom / len(thu_hang)).astype(int) - 1
         return pd.Series(np.asarray(nhan)[chi_so], index=gia_tri.index)
     return pd.qcut(thu_hang, so_nhom, labels=nhan).astype(int)
 
 
 def phan_nhom_rfm(df):
-    """Thêm điểm R, F, M (1-5) và nhóm khách hàng vào bảng RFM.
-
-    * R: Recency chia 5 mức theo phân vị, càng nhỏ (mua gần đây) điểm càng
-      cao.
-    * F: Frequency (số phiên có mua) chấm theo ngưỡng cố định 1, 2, 3,
-      4 - 5, từ 6 trở lên.
-    * M: Monetary (tổng chi tiêu) chia 5 mức theo phân vị, càng lớn điểm
-      càng cao.
-
-    Quy tắc nhóm (xét lần lượt từ trên xuống, nhóm đầu tiên thỏa điều kiện
-    được chọn):
-        * Khách VIP           : R >= 4, F >= 3 và M >= 4
-        * Khách trung thành   : F >= 3
-        * Khách tiềm năng     : R >= 4
-        * Khách sắp rời bỏ    : R <= 2
-        * Khách cần chăm sóc  : các trường hợp còn lại
-    """
+    """Thêm điểm R, F, M (1-5) và nhóm khách hàng vào bảng RFM."""
     df = df.copy()
     df["r_score"] = cham_diem_phan_vi(df["recency_days"], [5, 4, 3, 2, 1])
     df["m_score"] = cham_diem_phan_vi(df["monetary"], [1, 2, 3, 4, 5])
@@ -406,14 +325,7 @@ def phan_nhom_rfm(df):
 
 
 def phan_tich_rfm(db):
-    """Tính RFM cho mọi user có mua hàng; lưu ``stats_rfm`` và tóm tắt.
-
-    * Recency  : số ngày từ lần mua gần nhất của khách đến ngày sau lần mua
-      cuối cùng trong toàn bộ dữ liệu.
-    * Frequency: số phiên (user_session) có phát sinh mua hàng, đếm bằng
-      ``$addToSet`` và ``$size`` (một lần mua có thể gồm nhiều sản phẩm).
-    * Monetary : tổng giá trị các đơn mua.
-    """
+    """Tính RFM cho mọi user có mua hàng; lưu stats_rfm và tóm tắt."""
     ket_qua = chay_pipeline(
         db[COL_EVENTS],
         [
@@ -440,8 +352,6 @@ def phan_tich_rfm(db):
         luu_ket_qua(db, COL_STATS_RFM_SUMMARY, [])
         return []
 
-    # Sắp theo user_id để kết quả xếp hạng tái lập được: thứ tự $group trả
-    # về thay đổi giữa các lần chạy, làm khách bằng điểm nhau bị xếp khác nhau
     df = pd.DataFrame(ket_qua).rename(columns={"_id": "user_id"})
     df = df.sort_values("user_id").reset_index(drop=True)
     df["last_purchase"] = pd.to_datetime(df["last_purchase"])
@@ -449,7 +359,7 @@ def phan_tich_rfm(db):
     df["recency_days"] = (
         (moc_tinh - df["last_purchase"]).dt.total_seconds() / 86_400
     )
-    df = phan_nhom_rfm(df)  # chấm điểm trên giá trị chưa làm tròn
+    df = phan_nhom_rfm(df)
     df["recency_days"] = df["recency_days"].round(2)
     df["monetary"] = df["monetary"].round(2)
 
@@ -482,7 +392,6 @@ def phan_tich_rfm(db):
                     "avg_monetary": {"$avg": "$monetary"},
                 }
             },
-            # Không khai báo window: mặc định tính trên toàn bộ các nhóm
             {
                 "$setWindowFields": {
                     "output": {
@@ -526,16 +435,9 @@ def phan_tich_rfm(db):
     return tom_tat
 
 
-# --- Điều phối ---------------------------------------------------------------
+# Điều phối
 def chay_tat_ca(db=None):
-    """Chạy toàn bộ các phân tích theo thứ tự và in thời gian từng phần.
-
-    Returns:
-        Dict {tên phân tích: số giây}.
-
-    Raises:
-        RuntimeError: Nếu collection ``events`` chưa có dữ liệu.
-    """
+    """Chạy toàn bộ các phân tích theo thứ tự và in thời gian từng phần."""
     db = db if db is not None else get_db_hoac_thoat()
     if db[COL_EVENTS].estimated_document_count() == 0:
         raise RuntimeError(

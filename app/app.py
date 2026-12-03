@@ -1,19 +1,9 @@
-"""Dashboard Streamlit: phân tích thương mại điện tử và hệ thống gợi ý.
-
-Bốn trang trên sidebar:
-  1. Tổng quan & phân tích   (đọc các collection ``stats_*``)
-  2. Gợi ý cho người dùng    (``recommendations``, ``popular_products``)
-  3. Sản phẩm tương tự       (``similar_items``, ``products``)
-  4. Đánh giá mô hình        (``model_metrics``)
-
-Chạy:  streamlit run app/app.py
-"""
+"""Dashboard Streamlit: phân tích thương mại điện tử và hệ thống gợi ý."""
 
 import sys
 from pathlib import Path
 
 if str(Path(__file__).resolve().parent.parent) not in sys.path:
-    # Để import được gói src khi chạy bằng "streamlit run app/app.py"
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
@@ -46,13 +36,10 @@ st.set_page_config(
     layout="wide",
 )
 
-# --- Bảng màu ----------------------------------------------------------------
-# Bảng màu dữ liệu đã kiểm tra bằng validate_palette (sáng và tối); phễu dùng
-# dải ordinal một tông xanh; baseline dùng xám trung tính. Màu chữ, đường lưới
-# và trục do theme của Streamlit đảm nhiệm nên luôn khớp giao diện sáng/tối.
+# Bảng màu
 BANG_MAU = {
     "light": {
-        "chinh": "#257de0",      # slot 1 - số lượng
+        "chinh": "#257de0",  # slot 1 - số lượng
         "doanh_thu": "#f47230",  # slot 2 - doanh thu
         "nhom": ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"],
         "pheu": ["#84b9f3", "#338ced", "#1757ac"],
@@ -67,7 +54,6 @@ BANG_MAU = {
     },
 }
 
-# Màu gắn cố định với từng nhóm khách hàng (màu theo thực thể, không theo hạng)
 NHOM_RFM = [
     "Khách VIP",
     "Khách trung thành",
@@ -82,16 +68,12 @@ THOI_GIAN_CACHE = 300  # giây
 
 
 def bang_mau():
-    """Chọn bảng màu dữ liệu sáng/tối theo giao diện của Streamlit.
-
-    Ưu tiên theme ép bằng cấu hình (``theme.base``); nếu không có thì theo
-    ``st.context.theme`` (phản ánh ưu tiên màu của trình duyệt/hệ điều hành).
-    """
+    """Chọn bảng màu dữ liệu sáng/tối theo giao diện của Streamlit."""
     che_do = st.get_option("theme.base")
     if che_do not in ("light", "dark"):
         try:
             che_do = st.context.theme.type
-        except Exception:  # bản Streamlit cũ chưa có st.context.theme
+        except Exception:
             che_do = "light"
     return BANG_MAU["dark" if che_do == "dark" else "light"]
 
@@ -104,7 +86,7 @@ def dinh_dang_so(gia_tri, so_le=0):
     return chuoi.replace(",", "\0").replace(".", ",").replace("\0", ".")
 
 
-# --- Truy cập MongoDB (có cache) ---------------------------------------------
+# Truy cập MongoDB (có cache)
 @st.cache_resource(show_spinner=False)
 def ket_noi_mongo():
     """Tạo kết nối MongoDB dùng chung cho mọi phiên làm việc."""
@@ -118,17 +100,7 @@ def lay_db():
 
 @st.cache_data(ttl=THOI_GIAN_CACHE, show_spinner=False)
 def truy_van(ten_collection, bo_loc=None, sap_xep=None, gioi_han=0):
-    """Đọc tài liệu từ một collection (không lấy ``_id``).
-
-    Args:
-        ten_collection: Tên collection.
-        bo_loc: Điều kiện lọc (dict) hoặc None.
-        sap_xep: Danh sách (trường, chiều) hoặc None.
-        gioi_han: Số tài liệu tối đa (0 = không giới hạn).
-
-    Returns:
-        List các dict.
-    """
+    """Đọc tài liệu từ một collection (không lấy _id)."""
     con_tro = lay_db()[ten_collection].find(bo_loc or {}, {"_id": 0})
     if sap_xep:
         con_tro = con_tro.sort(sap_xep)
@@ -161,12 +133,11 @@ def dem_su_kien_user(user_id):
 def hien_chua_co_du_lieu(lenh):
     """Thông báo khi collection cần thiết chưa có dữ liệu."""
     st.warning(
-        "Chưa có dữ liệu cho mục này. Hãy chạy pipeline trước:\n\n"
-        f"`{lenh}`"
+        f"Chưa có dữ liệu. Hãy chạy: `{lenh}`"
     )
 
 
-# --- Định dạng biểu đồ -------------------------------------------------------
+# Định dạng biểu đồ
 def dinh_dang_hinh(hinh, mau, chieu_cao=360, chu_thich=False):
     """Áp dụng kiểu chung; màu chữ, lưới và trục lấy từ theme Streamlit."""
     hinh.update_layout(
@@ -180,7 +151,6 @@ def dinh_dang_hinh(hinh, mau, chieu_cao=360, chu_thich=False):
         legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
         hoverlabel=dict(font=dict(family=CHU_SO_DAU_THUONG)),
     )
-    # automargin: tự nới lề để nhãn trục không bị cắt
     hinh.update_xaxes(zeroline=False, automargin=True)
     hinh.update_yaxes(zeroline=False, automargin=True)
     return hinh
@@ -255,15 +225,9 @@ def hien_bang(du_lieu, **cau_hinh):
     st.dataframe(du_lieu, hide_index=True, **cau_hinh)
 
 
-# --- Bảng sản phẩm dùng chung ------------------------------------------------
+# Bảng sản phẩm dùng chung
 def bang_san_pham(danh_sach, co_diem=True):
-    """Chuyển danh sách sản phẩm (dict) thành DataFrame hiển thị tiếng Việt.
-
-    Args:
-        danh_sach: List dict có product_id, category_code, brand, price và
-            (tuỳ chọn) score.
-        co_diem: Có thêm cột điểm gợi ý hay không.
-    """
+    """Chuyển danh sách sản phẩm (dict) thành DataFrame hiển thị tiếng Việt."""
     hang = []
     for thu_tu, sp in enumerate(danh_sach, start=1):
         dong = {
@@ -287,9 +251,9 @@ CAU_HINH_BANG_SP = {
 }
 
 
-# =============================================================================
+# =
 # Trang 1: Tổng quan & phân tích
-# =============================================================================
+# =
 def trang_tong_quan():
     """Thẻ số liệu, phễu, top danh mục/thương hiệu, thời gian, RFM."""
     mau = bang_mau()
@@ -380,7 +344,6 @@ def _muc_xep_hang(mau):
     ten_gia_tri = tieu_chi_nhan
     bo_loc = {"metric": tieu_chi}
     cap_1 = muc_nhan.startswith("Ngành")
-    # Bản chạy cũ chưa có trường level thì coi như danh mục chi tiết
     bo_loc_dm = {
         **bo_loc,
         "level": "main" if cap_1 else {"$ne": "main"},
@@ -585,19 +548,18 @@ def _muc_rfm(mau):
     )
     with st.expander("Cách phân nhóm khách hàng"):
         st.markdown(
-            "Quy tắc xét lần lượt từ trên xuống (R, F, M là điểm 1–5):\n"
-            "- **Khách VIP**: R ≥ 4, F ≥ 4 và M ≥ 4\n"
-            "- **Khách trung thành**: R ≥ 3 và F ≥ 4\n"
-            "- **Khách tiềm năng**: R ≥ 4 (mới mua nhưng chưa thường xuyên)\n"
-            "- **Khách cần chăm sóc**: R = 3, hoặc R ≤ 2 nhưng từng mua "
-            "nhiều\n"
-            "- **Khách sắp rời bỏ**: còn lại (lâu không mua và ít mua)"
+            "Xét lần lượt từ trên xuống (R, F, M là điểm 1–5):\n"
+            "- **Khách VIP**: R ≥ 4, F ≥ 3 và M ≥ 4\n"
+            "- **Khách trung thành**: F ≥ 3\n"
+            "- **Khách tiềm năng**: R ≥ 4\n"
+            "- **Khách sắp rời bỏ**: R ≤ 2\n"
+            "- **Khách cần chăm sóc**: các trường hợp còn lại"
         )
 
 
-# =============================================================================
+# =
 # Trang 2: Gợi ý cho người dùng
-# =============================================================================
+# =
 def lay_tuong_tac_gan_day(user_id):
     """Lấy 20 sự kiện gần nhất của một người dùng."""
     su_kien = truy_van(
@@ -619,26 +581,7 @@ def lay_tuong_tac_gan_day(user_id):
 
 def form_tra_cuu(khoa, nhan_nhap, vi_du, nhan_chon, tuy_chon, nhan_nut,
                  ten_ma, ma_tu_lua_chon=None, huong_dan=""):
-    """Form nhập mã (hoặc chọn nhanh) kèm nút bấm; trả về mã đã gửi gần nhất.
-
-    Kết quả được nhớ trong ``st.session_state`` nên không mất khi trang chạy
-    lại vì một thao tác khác.
-
-    Args:
-        khoa: Khoá định danh form và giá trị trong session_state.
-        nhan_nhap: Nhãn ô nhập mã.
-        vi_du: Mã ví dụ hiển thị trong ô nhập.
-        nhan_chon: Nhãn ô chọn nhanh.
-        tuy_chon: Danh sách lựa chọn nhanh.
-        nhan_nut: Chữ trên nút gửi.
-        ten_ma: Tên mã (dùng trong thông báo lỗi).
-        ma_tu_lua_chon: Hàm đổi lựa chọn nhanh thành mã (mặc định giữ
-            nguyên).
-        huong_dan: Hướng dẫn hiện khi chưa có mã nào được gửi.
-
-    Returns:
-        Mã (số nguyên) hoặc None nếu chưa có mã hợp lệ.
-    """
+    """Form nhập mã hoặc chọn nhanh; trả về mã đã gửi gần nhất."""
     with st.form(f"form_{khoa}"):
         trai, phai = st.columns(2)
         with trai:
@@ -746,9 +689,9 @@ def trang_goi_y():
         hien_chua_co_du_lieu("python src/train_model.py")
 
 
-# =============================================================================
+# =
 # Trang 3: Sản phẩm tương tự
-# =============================================================================
+# =
 def trang_san_pham_tuong_tu():
     """Hiện thông tin một sản phẩm và 10 sản phẩm tương tự."""
     st.title("Sản phẩm tương tự")
@@ -804,9 +747,9 @@ def trang_san_pham_tuong_tu():
     )
 
 
-# =============================================================================
+# =
 # Trang 4: Đánh giá mô hình
-# =============================================================================
+# =
 TEN_DO_DO = {
     "precision": "Precision",
     "map": "MAP",
@@ -816,7 +759,7 @@ TEN_DO_DO = {
 
 
 def trang_danh_gia_mo_hinh():
-    """So sánh ALS với baseline phổ biến nhất từ ``model_metrics``."""
+    """So sánh ALS với baseline phổ biến nhất từ model_metrics."""
     mau = bang_mau()
     st.title("Đánh giá mô hình")
     cac_lan = truy_van(COL_MODEL_METRICS, None, [("created_at", -1)])
@@ -932,9 +875,9 @@ def trang_danh_gia_mo_hinh():
         hien_bang(lich_su)
 
 
-# =============================================================================
+# =
 # Điều hướng
-# =============================================================================
+# =
 TRANG = {
     "Tổng quan & phân tích": trang_tong_quan,
     "Gợi ý cho người dùng": trang_goi_y,
@@ -957,7 +900,7 @@ def main():
     try:
         ket_noi_mongo()
     except MongoConnectionError as loi:
-        st.error(f"Không kết nối được MongoDB.\n\n```\n{loi}\n```")
+        st.error(f"Không kết nối được MongoDB: {loi}")
         st.stop()
 
     with st.sidebar:

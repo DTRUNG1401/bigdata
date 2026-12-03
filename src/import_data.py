@@ -1,26 +1,11 @@
-"""Nạp dữ liệu từ file CSV vào MongoDB (collection ``events``).
-
-Quy trình:
-  1. Đọc CSV theo từng chunk bằng pandas (không đọc cả file vào RAM).
-  2. Lấy mẫu theo người dùng: chỉ giữ dòng có
-     ``user_id % 100 < SAMPLE_PERCENT`` để mỗi người dùng được giữ trọn vẹn
-     lịch sử hành vi.
-  3. Làm sạch: bỏ dòng thiếu user_id/product_id, đổi event_time sang datetime,
-     đổi NaN thành null, bỏ cột category_id.
-  4. ``insert_many(ordered=False)`` theo lô nhỏ, có thanh tiến trình tqdm.
-  5. Tạo index: user_id, product_id, event_type, event_time.
-
-Cách dùng:
-    python src/import_data.py --drop
-    python src/import_data.py --csv data/raw/sample_events.csv --drop
-"""
+"""Nạp dữ liệu từ file CSV vào MongoDB (collection events)."""
 
 import argparse
 import sys
 import time
 from pathlib import Path
 
-if __package__ in (None, ""):  # chạy trực tiếp: python src/import_data.py
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
@@ -37,7 +22,6 @@ from src.config import (
 )
 from src.db import get_db_hoac_thoat
 
-# Các cột được đọc từ CSV (category_id bị bỏ ngay từ lúc đọc để tiết kiệm RAM)
 COT_GIU_LAI = [
     "event_time",
     "event_type",
@@ -49,7 +33,6 @@ COT_GIU_LAI = [
     "user_session",
 ]
 
-# Đọc id dưới dạng float64 để chịu được ô trống; sau đó mới ép về int64
 KIEU_DU_LIEU = {
     "product_id": "float64",
     "user_id": "float64",
@@ -58,7 +41,6 @@ KIEU_DU_LIEU = {
 
 DINH_DANG_THOI_GIAN = "%Y-%m-%d %H:%M:%S UTC"
 
-# Số tài liệu trong mỗi lần insert_many (giới hạn RAM cho danh sách dict)
 KICH_THUOC_LO = 50_000
 
 # Các trường được đánh index
@@ -66,18 +48,10 @@ TRUONG_INDEX = ["user_id", "product_id", "event_type", "event_time"]
 
 
 def kiem_tra_file_csv(csv_path):
-    """Kiểm tra file CSV tồn tại và đủ các cột cần thiết.
-
-    Raises:
-        FileNotFoundError: Nếu không thấy file.
-        ValueError: Nếu thiếu cột bắt buộc.
-    """
+    """Kiểm tra file CSV tồn tại và đủ các cột cần thiết."""
     if not csv_path.is_file():
         raise FileNotFoundError(
-            f"Không tìm thấy file CSV: {csv_path}\n"
-            "  - Tải dữ liệu thật từ Kaggle (xem README), hoặc\n"
-            "  - Sinh dữ liệu mẫu: python scripts/generate_sample.py rồi chạy "
-            "với --csv data/raw/sample_events.csv"
+            f"Không tìm thấy file CSV: {csv_path}"
         )
     cot_trong_file = set(pd.read_csv(csv_path, nrows=0).columns)
     thieu = [c for c in COT_GIU_LAI if c not in cot_trong_file]
@@ -89,19 +63,9 @@ def kiem_tra_file_csv(csv_path):
 
 
 def lam_sach_chunk(chunk, sample_percent):
-    """Làm sạch và lấy mẫu một chunk dữ liệu.
-
-    Args:
-        chunk: DataFrame đọc thô từ CSV.
-        sample_percent: Giữ dòng có ``user_id % 100 < sample_percent``.
-
-    Returns:
-        Tuple (DataFrame đã làm sạch, dict số dòng bị loại theo từng lý do:
-        ``thieu_truong``, ``lay_mau``, ``sai_thoi_gian``).
-    """
+    """Làm sạch và lấy mẫu một chunk dữ liệu."""
     so_dong = len(chunk)
 
-    # Bỏ dòng thiếu user_id / product_id / event_type
     chunk = chunk.dropna(subset=["user_id", "product_id", "event_type"])
     thieu_truong = so_dong - len(chunk)
     chunk = chunk.assign(
@@ -109,14 +73,12 @@ def lam_sach_chunk(chunk, sample_percent):
         product_id=chunk["product_id"].astype("int64"),
     )
 
-    # Lấy mẫu theo người dùng để giữ nguyên lịch sử của từng user
     lay_mau = 0
     if sample_percent < 100:
         so_truoc = len(chunk)
         chunk = chunk[(chunk["user_id"] % 100) < sample_percent]
         lay_mau = so_truoc - len(chunk)
 
-    # Chuyển event_time sang datetime; giá trị sai định dạng thành NaT rồi bỏ
     thoi_gian = pd.to_datetime(
         chunk["event_time"], format=DINH_DANG_THOI_GIAN, errors="coerce"
     )
@@ -138,10 +100,7 @@ def _cot_thanh_danh_sach(serie):
 
 
 def chuyen_thanh_tai_lieu(chunk):
-    """Chuyển DataFrame đã làm sạch thành danh sách tài liệu MongoDB.
-
-    Dựng từ các cột (zip) nhanh hơn nhiều so với ``DataFrame.to_dict``.
-    """
+    """Chuyển DataFrame đã làm sạch thành danh sách tài liệu MongoDB."""
     thoi_gian = (
         chunk["event_time"].to_numpy(dtype="datetime64[us]").astype(object)
     )
@@ -159,11 +118,7 @@ def chuyen_thanh_tai_lieu(chunk):
 
 
 def chen_lo(collection, tai_lieu):
-    """Chèn một lô tài liệu bằng ``insert_many(ordered=False)``.
-
-    Returns:
-        Tuple (số tài liệu chèn thành công, số tài liệu bị lỗi).
-    """
+    """Chèn một lô tài liệu bằng insert_many(ordered=False)."""
     try:
         ket_qua = collection.insert_many(tai_lieu, ordered=False)
         return len(ket_qua.inserted_ids), 0
@@ -187,23 +142,7 @@ def run(
     append=False,
     db=None,
 ):
-    """Nạp dữ liệu CSV vào collection ``events``.
-
-    Args:
-        csv_path: Đường dẫn file CSV (mặc định ``CSV_PATH`` trong cấu hình).
-        sample_percent: Phần trăm người dùng giữ lại (mặc định theo cấu hình).
-        chunk_size: Số dòng đọc mỗi lượt (mặc định theo cấu hình).
-        drop: Xoá collection ``events`` cũ trước khi nạp.
-        append: Cho phép nạp thêm vào collection đã có dữ liệu.
-        db: Đối tượng database (mặc định tự kết nối).
-
-    Returns:
-        Dict thống kê: số dòng đọc, giữ lại, chèn thành công, lỗi, thời gian.
-
-    Raises:
-        FileNotFoundError, ValueError: Nếu file CSV không hợp lệ.
-        RuntimeError: Nếu collection đã có dữ liệu mà không chọn drop/append.
-    """
+    """Nạp dữ liệu CSV vào collection events."""
     csv_path = Path(csv_path) if csv_path else CSV_PATH
     if sample_percent is None:
         sample_percent = SAMPLE_PERCENT
@@ -220,12 +159,8 @@ def run(
         print(f"Đã xoá collection '{COL_EVENTS}' cũ.")
     elif collection.estimated_document_count() > 0 and not append:
         raise RuntimeError(
-            f"Collection '{COL_EVENTS}' đã có dữ liệu. Nạp lại sẽ bị trùng "
-            "lặp sự kiện và làm sai kết quả phân tích.\n"
-            "  - Dùng --drop để xoá dữ liệu cũ rồi nạp lại từ đầu, hoặc\n"
-            "  - Dùng --append nếu cố ý nạp thêm file khác, hoặc\n"
-            "  - (với run_pipeline.py) dùng --skip-import để giữ dữ liệu "
-            "đã nạp và chỉ chạy các bước sau."
+            f"Collection '{COL_EVENTS}' đã có dữ liệu. "
+            "Dùng --drop để nạp lại hoặc --append để nạp thêm."
         )
 
     print(f"Nạp file : {csv_path}")

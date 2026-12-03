@@ -1,22 +1,4 @@
-"""Huấn luyện mô hình gợi ý ALS (implicit feedback) và sinh gợi ý.
-
-Các bước:
-  1. Đọc ``interactions``, loại người dùng có ít hơn ``MIN_USER_INTERACTIONS``
-     sản phẩm, mã hoá user_id/product_id thành chỉ số liên tục rồi dựng ma
-     trận thưa CSR (user x item).
-  2. Đánh giá: chia 80/20 bằng ``implicit.evaluation.train_test_split``, huấn
-     luyện ALS trên 80%, đo precision/map/ndcg/auc @K và so sánh với baseline
-     "gợi ý sản phẩm phổ biến nhất" trên cùng tập test. Lưu vào
-     ``model_metrics``.
-  3. Huấn luyện lại ALS trên toàn bộ dữ liệu.
-  4. Sinh top-10 gợi ý cho mọi người dùng (``recommendations``), top-10 sản
-     phẩm tương tự (``similar_items``) và top-50 sản phẩm phổ biến cho người
-     dùng mới (``popular_products``, giải quyết cold-start).
-
-Cách dùng:
-    python src/train_model.py
-    python src/train_model.py --factors 128 --iterations 30 --alpha 2.0
-"""
+"""Huấn luyện mô hình gợi ý ALS (implicit feedback) và sinh gợi ý."""
 
 import argparse
 import sys
@@ -24,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-if __package__ in (None, ""):  # chạy trực tiếp: python src/train_model.py
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
@@ -48,17 +30,17 @@ from src.config import (
 )
 from src.db import get_db_hoac_thoat
 
-# --- Hằng số -----------------------------------------------------------------
-K_DANH_GIA = 10                 # K trong precision@K, map@K, ndcg@K, auc@K
-TY_LE_TRAIN = 0.8               # chia 80/20 khi đánh giá
-SO_GOI_Y = 10                   # số sản phẩm gợi ý cho mỗi người dùng
-SO_TUONG_TU = 10                # số sản phẩm tương tự cho mỗi sản phẩm
-TUONG_TAC_TOI_THIEU_SP = 5      # sản phẩm cần >= 5 tương tác mới có "tương tự"
-SO_SAN_PHAM_PHO_BIEN = 50       # kích thước bảng popular_products
-BATCH_NGUOI_DUNG = 50_000       # số user mỗi lượt sinh gợi ý
-BATCH_SAN_PHAM = 10_000         # số sản phẩm mỗi lượt tìm sản phẩm tương tự
-KHOI_DOC = 500_000              # số tài liệu mỗi khối khi đọc từ MongoDB
-DIEM_HOP_LE_TOI_THIEU = -1e30   # implicit đệm mục bị lọc bằng điểm rất nhỏ
+# Hằng số
+K_DANH_GIA = 10
+TY_LE_TRAIN = 0.8  # chia 80/20 khi đánh giá
+SO_GOI_Y = 10
+SO_TUONG_TU = 10
+TUONG_TAC_TOI_THIEU_SP = 5
+SO_SAN_PHAM_PHO_BIEN = 50
+BATCH_NGUOI_DUNG = 50_000  # số user mỗi lượt sinh gợi ý
+BATCH_SAN_PHAM = 10_000
+KHOI_DOC = 500_000
+DIEM_HOP_LE_TOI_THIEU = -1e30
 
 # Tham số mặc định của ALS
 FACTORS_MAC_DINH = 64
@@ -68,22 +50,9 @@ ITERATIONS_MAC_DINH = 20
 SEED_MAC_DINH = 42
 
 
-# --- Đọc dữ liệu -------------------------------------------------------------
+# Đọc dữ liệu
 def doc_ma_tran_tuong_tac(db, min_user_interactions):
-    """Đọc ``interactions`` và dựng ma trận thưa CSR (user x item).
-
-    Args:
-        db: Đối tượng database.
-        min_user_interactions: Chỉ giữ người dùng có từ ngần này sản phẩm
-            khác nhau trở lên.
-
-    Returns:
-        Tuple (ma_tran, user_ids, item_ids, thong_ke): ``user_ids[i]`` là
-        user_id gốc của hàng i, ``item_ids[j]`` là product_id gốc của cột j.
-
-    Raises:
-        RuntimeError: Nếu không có dữ liệu để huấn luyện.
-    """
+    """Đọc interactions và dựng ma trận thưa CSR (user x item)."""
     collection = db[COL_INTERACTIONS]
     tong = collection.estimated_document_count()
     if tong == 0:
@@ -123,7 +92,6 @@ def doc_ma_tran_tuong_tac(db, min_user_interactions):
     diem = np.concatenate([k[2] for k in cac_khoi])
     so_user_truoc = len(np.unique(user_goc))
 
-    # Loại người dùng quá ít tương tác (mỗi cặp (user, product) là duy nhất)
     _, ma_user = np.unique(user_goc, return_inverse=True)
     giu = np.bincount(ma_user)[ma_user] >= min_user_interactions
     user_goc, item_goc, diem = user_goc[giu], item_goc[giu], diem[giu]
@@ -134,7 +102,6 @@ def doc_ma_tran_tuong_tac(db, min_user_interactions):
             "MIN_USER_INTERACTIONS."
         )
 
-    # np.unique sắp xếp nên chỉ số ổn định giữa các lần chạy
     user_ids, hang = np.unique(user_goc, return_inverse=True)
     item_ids, cot = np.unique(item_goc, return_inverse=True)
     ma_tran = csr_matrix(
@@ -153,12 +120,7 @@ def doc_ma_tran_tuong_tac(db, min_user_interactions):
 
 
 def doc_thong_tin_san_pham(db, item_ids):
-    """Lấy category_code, brand, giá trung bình của từng cột trong ma trận.
-
-    Returns:
-        Tuple 3 list (category_code, brand, price) cùng thứ tự với
-        ``item_ids``; thiếu dữ liệu thì là None.
-    """
+    """Lấy category_code, brand, giá trung bình của từng cột trong ma trận."""
     san_pham = pd.DataFrame(
         db[COL_PRODUCTS].find(
             {}, {"_id": 0, "product_id": 1, "category_code": 1, "brand": 1,
@@ -179,14 +141,9 @@ def doc_thong_tin_san_pham(db, item_ids):
     )
 
 
-# --- Mô hình và đánh giá -----------------------------------------------------
+# Mô hình và đánh giá
 class MoHinhPhoBien:
-    """Baseline: luôn gợi ý các sản phẩm phổ biến nhất chưa được user xem.
-
-    Độ phổ biến của sản phẩm là tổng điểm tương tác trên tập huấn luyện. Lớp
-    có phương thức ``recommend`` cùng giao diện với mô hình của implicit để
-    dùng chung hàm ``ranking_metrics_at_k``, đảm bảo so sánh công bằng.
-    """
+    """Baseline: luôn gợi ý các sản phẩm phổ biến nhất chưa được user xem."""
 
     def __init__(self, train_user_items):
         """Tính độ phổ biến từ ma trận huấn luyện (user x item)."""
@@ -196,10 +153,7 @@ class MoHinhPhoBien:
     def recommend(self, userid, user_items, N=10,
                   filter_already_liked_items=True, filter_items=None,
                   recalculate_user=False, items=None):
-        """Trả về (ids, scores) giống ``implicit`` cho một lô người dùng.
-
-        ``user_items`` là ma trận CSR chỉ gồm các hàng của lô người dùng.
-        """
+        """Trả về (ids, scores) giống implicit cho một lô người dùng."""
         user_items = csr_matrix(user_items)
         so_user = user_items.shape[0]
         ids = np.full((so_user, N), -1, dtype=np.int32)
@@ -208,7 +162,6 @@ class MoHinhPhoBien:
             da_co = user_items.indices[
                 user_items.indptr[h]:user_items.indptr[h + 1]
             ]
-            # Lấy dư len(da_co) ứng viên để sau khi bỏ sản phẩm đã xem vẫn đủ N
             ung_vien = self.thu_tu[: N + len(da_co)]
             if filter_already_liked_items:
                 ung_vien = ung_vien[~np.isin(ung_vien, da_co)]
@@ -221,20 +174,7 @@ class MoHinhPhoBien:
 
 
 def huan_luyen(tham_so, seed, ma_tran):
-    """Tạo và huấn luyện mô hình ALS của implicit.
-
-    BLAS chạy 1 luồng theo khuyến nghị của implicit (ALS tự song song hoá
-    bằng OpenMP); implicit kiểm tra cấu hình này ngay khi khởi tạo mô hình
-    nên việc tạo và huấn luyện đều nằm trong khối giới hạn luồng.
-
-    Args:
-        tham_so: Dict factors, regularization, alpha, iterations.
-        seed: Hạt giống ngẫu nhiên.
-        ma_tran: Ma trận thưa CSR (user x item).
-
-    Returns:
-        Tuple (mô hình đã huấn luyện, số giây huấn luyện).
-    """
+    """Tạo và huấn luyện mô hình ALS của implicit."""
     bat_dau = time.perf_counter()
     with threadpool_limits(limits=1, user_api="blas"):
         mo_hinh = AlternatingLeastSquares(random_state=seed, **tham_so)
@@ -248,14 +188,7 @@ def lam_tron(ket_qua):
 
 
 def danh_gia(ma_tran, tham_so, seed):
-    """Đánh giá ALS so với baseline phổ biến nhất trên cùng tập test.
-
-    Chia ngẫu nhiên 80/20 các tương tác, huấn luyện ALS trên 80% rồi đo
-    precision, map, ndcg, auc @K trên 20% còn lại.
-
-    Returns:
-        Dict gồm kết quả của từng mô hình và thời gian.
-    """
+    """Đánh giá ALS so với baseline phổ biến nhất trên cùng tập test."""
     train, test = train_test_split(
         ma_tran, train_percentage=TY_LE_TRAIN, random_state=seed
     )
@@ -281,7 +214,7 @@ def danh_gia(ma_tran, tham_so, seed):
     }
 
 
-# --- Sinh gợi ý --------------------------------------------------------------
+# Sinh gợi ý
 def _muc_san_pham(ma_cot, diem, item_ids, thong_tin):
     """Dựng dict mô tả một sản phẩm được gợi ý (kèm điểm)."""
     danh_muc, thuong_hieu, gia = thong_tin
@@ -295,17 +228,7 @@ def _muc_san_pham(ma_cot, diem, item_ids, thong_tin):
 
 
 def sinh_goi_y(db, mo_hinh, ma_tran, user_ids, item_ids, thong_tin):
-    """Sinh top-10 gợi ý cho mọi người dùng, lưu vào ``recommendations``.
-
-    Chạy theo lô 50.000 người dùng và loại sản phẩm người dùng đã tương tác.
-    Mỗi tài liệu có dạng::
-
-        {user_id, recommendations: [{product_id, score, category_code,
-                                     brand, price}, ...]}
-
-    Returns:
-        Số người dùng đã có gợi ý.
-    """
+    """Sinh top-10 gợi ý cho mọi người dùng, lưu vào recommendations."""
     collection = db[COL_RECOMMENDATIONS]
     collection.drop()
     ds_user = user_ids.tolist()
@@ -335,17 +258,7 @@ def sinh_goi_y(db, mo_hinh, ma_tran, user_ids, item_ids, thong_tin):
 
 
 def sinh_san_pham_tuong_tu(db, mo_hinh, ma_tran, item_ids, thong_tin):
-    """Sinh top-10 sản phẩm tương tự, lưu vào ``similar_items``.
-
-    Chỉ làm cho sản phẩm có từ ``TUONG_TAC_TOI_THIEU_SP`` tương tác trở lên
-    (ít tương tác thì vector nhân tố không đáng tin). Mỗi tài liệu::
-
-        {product_id, similar: [{product_id, score, category_code, brand,
-                                price}, ...]}
-
-    Returns:
-        Số sản phẩm đã có danh sách tương tự.
-    """
+    """Sinh top-10 sản phẩm tương tự, lưu vào similar_items."""
     collection = db[COL_SIMILAR_ITEMS]
     collection.drop()
     ds_item = item_ids.tolist()
@@ -374,14 +287,7 @@ def sinh_san_pham_tuong_tu(db, mo_hinh, ma_tran, item_ids, thong_tin):
 
 
 def luu_san_pham_pho_bien(db):
-    """Lưu top-50 sản phẩm theo tổng điểm vào ``popular_products``.
-
-    Dùng cho người dùng mới chưa có lịch sử (cold-start). Tính trên toàn bộ
-    bảng ``interactions`` bằng aggregation pipeline.
-
-    Returns:
-        Số sản phẩm đã lưu.
-    """
+    """Lưu top-50 sản phẩm theo tổng điểm vào popular_products."""
     ket_qua = db[COL_INTERACTIONS].aggregate(
         [
             {
@@ -425,7 +331,7 @@ def luu_san_pham_pho_bien(db):
     tai_lieu = [
         {"rank": hang, **dong} for hang, dong in enumerate(ket_qua, start=1)
     ]
-    for dong in tai_lieu:  # trường vắng mặt -> null cho đồng nhất schema
+    for dong in tai_lieu:
         for truong in ("category_code", "brand", "price"):
             dong.setdefault(truong, None)
     collection = db[COL_POPULAR_PRODUCTS]
@@ -437,7 +343,7 @@ def luu_san_pham_pho_bien(db):
 
 
 def luu_mo_hinh(mo_hinh, user_ids, item_ids):
-    """Lưu mô hình và bảng ánh xạ id vào ``models/`` (đã .gitignore)."""
+    """Lưu mô hình và bảng ánh xạ id vào models/ (đã .gitignore)."""
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     duong_dan = MODEL_DIR / "als_model.npz"
     mo_hinh.save(str(duong_dan))
@@ -447,13 +353,9 @@ def luu_mo_hinh(mo_hinh, user_ids, item_ids):
     return duong_dan
 
 
-# --- Điều phối ---------------------------------------------------------------
+# Điều phối
 def kiem_tra_tham_so(factors, regularization, alpha, iterations):
-    """Kiểm tra tham số ALS hợp lệ.
-
-    Raises:
-        ValueError: Nếu có tham số ngoài miền cho phép.
-    """
+    """Kiểm tra tham số ALS hợp lệ."""
     if factors < 1 or iterations < 1:
         raise ValueError("factors và iterations phải >= 1")
     if regularization < 0:
@@ -472,15 +374,7 @@ def run(
     seed=SEED_MAC_DINH,
     luu_file_mo_hinh=True,
 ):
-    """Chạy toàn bộ quy trình huấn luyện, đánh giá và sinh gợi ý.
-
-    Returns:
-        Tài liệu kết quả đã lưu vào ``model_metrics``.
-
-    Raises:
-        ValueError: Nếu tham số không hợp lệ.
-        RuntimeError: Nếu chưa có dữ liệu ``interactions``.
-    """
+    """Chạy toàn bộ quy trình huấn luyện, đánh giá và sinh gợi ý."""
     kiem_tra_tham_so(factors, regularization, alpha, iterations)
     db = db if db is not None else get_db_hoac_thoat()
     nguong = min_user_interactions or MIN_USER_INTERACTIONS

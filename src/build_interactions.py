@@ -1,27 +1,11 @@
-"""Tạo bảng sản phẩm và bảng tương tác (user x product) từ ``events``.
-
-Hai collection được tạo hoàn toàn bằng aggregation pipeline với ``$out``:
-
-* ``products``    : thông tin mỗi sản phẩm (danh mục, thương hiệu, giá trung
-  bình, số lượt xem / thêm giỏ / mua).
-* ``interactions``: mỗi dòng là một cặp (user_id, product_id) với điểm tương
-  tác ``score`` = tổng điểm các sự kiện (view = 1, cart = 3, purchase = 5).
-  Đây là "phản hồi ngầm" (implicit feedback) làm đầu vào cho mô hình ALS.
-
-Tham số ``MIN_USER_INTERACTIONS`` (mặc định 2) là số sản phẩm tối thiểu mà một
-người dùng phải tương tác để được đưa vào huấn luyện (xem ``train_model.py``).
-Ở bước này chỉ thống kê trước xem ngưỡng đó sẽ loại bao nhiêu người dùng.
-
-Cách dùng:
-    python src/build_interactions.py
-"""
+"""Tạo bảng sản phẩm và bảng tương tác (user x product) từ events."""
 
 import argparse
 import sys
 import time
 from pathlib import Path
 
-if __package__ in (None, ""):  # chạy trực tiếp bằng python src/<tên>.py
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import (
@@ -41,14 +25,7 @@ def _dem_loai(loai):
 
 
 def tao_bang_san_pham(db):
-    """Tạo collection ``products`` bằng aggregation ($group + $out).
-
-    category_code và brand lấy bằng ``$max`` vì $max bỏ qua giá trị null:
-    nếu sản phẩm có ít nhất một sự kiện ghi đủ thông tin thì ta lấy được nó.
-
-    Returns:
-        Số sản phẩm đã tạo.
-    """
+    """Tạo collection products bằng aggregation ($group + $out)."""
     list(db[COL_EVENTS].aggregate(
         [
             {
@@ -77,20 +54,13 @@ def tao_bang_san_pham(db):
             {"$out": COL_PRODUCTS},
         ],
         allowDiskUse=True,
-    ))  # $out không trả về dòng nào; list() để chạy hết pipeline
+    ))
     db[COL_PRODUCTS].create_index("product_id", unique=True)
     return db[COL_PRODUCTS].estimated_document_count()
 
 
 def tao_bang_tuong_tac(db):
-    """Tạo collection ``interactions`` bằng aggregation ($group + $out).
-
-    Điểm tương tác của một cặp (user, product) là tổng điểm của mọi sự kiện
-    giữa họ theo ``EVENT_SCORES`` (view = 1, cart = 3, purchase = 5).
-
-    Returns:
-        Số cặp (user, product) đã tạo.
-    """
+    """Tạo collection interactions bằng aggregation ($group + $out)."""
     diem_su_kien = {
         "$switch": {
             "branches": [
@@ -138,14 +108,7 @@ def tao_bang_tuong_tac(db):
 
 
 def thong_ke_loc_nguoi_dung(db, min_user_interactions):
-    """Thống kê số người dùng được giữ / bị loại theo ngưỡng tương tác.
-
-    Một người dùng được giữ nếu có từ ``min_user_interactions`` sản phẩm
-    khác nhau trở lên trong bảng ``interactions``.
-
-    Returns:
-        Dict gồm số người dùng giữ, loại và tổng.
-    """
+    """Thống kê số người dùng được giữ / bị loại theo ngưỡng tương tác."""
     ket_qua = db[COL_INTERACTIONS].aggregate(
         [
             {"$group": {"_id": "$user_id", "n": {"$sum": 1}}},
@@ -164,16 +127,7 @@ def thong_ke_loc_nguoi_dung(db, min_user_interactions):
 
 
 def run(db=None, min_user_interactions=None):
-    """Tạo ``products`` và ``interactions``; in thống kê.
-
-    Args:
-        db: Đối tượng database (mặc định tự kết nối).
-        min_user_interactions: Ngưỡng tương tác tối thiểu của người dùng
-            (mặc định ``MIN_USER_INTERACTIONS`` trong cấu hình).
-
-    Raises:
-        RuntimeError: Nếu collection ``events`` chưa có dữ liệu.
-    """
+    """Tạo products và interactions; in thống kê."""
     db = db if db is not None else get_db_hoac_thoat()
     nguong = min_user_interactions or MIN_USER_INTERACTIONS
     if db[COL_EVENTS].estimated_document_count() == 0:

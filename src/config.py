@@ -1,9 +1,4 @@
-"""Cấu hình chung của dự án.
-
-Các tham số được đọc từ biến môi trường hoặc từ file ``.env`` ở thư mục gốc
-dự án (xem ``.env.example``). Biến môi trường thật của hệ thống luôn được
-ưu tiên hơn giá trị trong file ``.env``.
-"""
+"""Cấu hình chung của dự án."""
 
 import os
 import sys
@@ -11,24 +6,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Thư mục gốc dự án (thư mục chứa src/, app/, docs/ ...)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(PROJECT_ROOT / ".env")
 
 
 def _doc_so_nguyen(ten, mac_dinh, toi_thieu=None, toi_da=None):
-    """Đọc biến môi trường kiểu số nguyên và kiểm tra khoảng giá trị.
-
-    Args:
-        ten: Tên biến môi trường.
-        mac_dinh: Giá trị dùng khi biến không được đặt.
-        toi_thieu: Giá trị nhỏ nhất cho phép (None = không giới hạn).
-        toi_da: Giá trị lớn nhất cho phép (None = không giới hạn).
-
-    Raises:
-        ValueError: Nếu giá trị không phải số nguyên hoặc nằm ngoài khoảng.
-    """
+    """Đọc biến môi trường kiểu số nguyên và kiểm tra khoảng giá trị."""
     gia_tri = os.getenv(ten, "").strip()
     if not gia_tri:
         return mac_dinh
@@ -55,25 +39,23 @@ def _duong_dan(gia_tri):
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-# --- Kết nối MongoDB ---------------------------------------------------------
+# Kết nối MongoDB
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 DB_NAME = os.getenv("DB_NAME", "ecommerce")
 
-# --- Nạp dữ liệu -------------------------------------------------------------
+# Nạp dữ liệu
 CSV_PATH = _duong_dan(os.getenv("CSV_PATH", "data/raw/2019-Oct.csv"))
 SAMPLE_PERCENT = _doc_so_nguyen("SAMPLE_PERCENT", 100, 1, 100)
 CHUNK_SIZE = _doc_so_nguyen("CHUNK_SIZE", 500_000, 1)
 
-# --- Huấn luyện --------------------------------------------------------------
+# Huấn luyện
 MIN_USER_INTERACTIONS = _doc_so_nguyen("MIN_USER_INTERACTIONS", 2, 1)
 
-# Điểm tương tác theo loại sự kiện (dùng cho bảng interactions)
 EVENT_SCORES = {"view": 1, "cart": 3, "purchase": 5}
 
-# Thư mục lưu mô hình đã huấn luyện (đã được .gitignore)
 MODEL_DIR = PROJECT_ROOT / "models"
 
-# --- Tên các collection ------------------------------------------------------
+# Tên các collection
 COL_EVENTS = "events"
 COL_PRODUCTS = "products"
 COL_INTERACTIONS = "interactions"
@@ -94,11 +76,7 @@ COL_STATS_RFM_SUMMARY = "stats_rfm_summary"
 
 
 def thiet_lap_console():
-    """Ép đầu ra console dùng UTF-8 để hiển thị đúng tiếng Việt.
-
-    Cần thiết trên Windows khi đầu ra bị chuyển hướng ra file hoặc console
-    dùng bảng mã cũ (cp1252).
-    """
+    """Ép đầu ra console dùng UTF-8 để hiển thị đúng tiếng Việt."""
     for luong in (sys.stdout, sys.stderr):
         if hasattr(luong, "reconfigure"):
             luong.reconfigure(encoding="utf-8", errors="replace")

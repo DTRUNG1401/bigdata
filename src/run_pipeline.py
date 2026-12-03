@@ -1,20 +1,11 @@
-"""Chạy toàn bộ pipeline từ CSV đến mô hình gợi ý.
-
-Thứ tự: nạp dữ liệu -> phân tích -> tạo bảng tương tác -> huấn luyện mô hình.
-In thời gian của từng bước. Dừng ngay và báo bước bị lỗi nếu có sự cố.
-
-Cách dùng:
-    python src/run_pipeline.py --drop
-    python src/run_pipeline.py --csv data/raw/sample_events.csv --drop
-    python src/run_pipeline.py --skip-import      # chỉ chạy lại các bước sau
-"""
+"""Chạy toàn bộ pipeline từ CSV đến mô hình gợi ý."""
 
 import argparse
 import sys
 import time
 from pathlib import Path
 
-if __package__ in (None, ""):  # chạy trực tiếp: python src/run_pipeline.py
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import analysis, build_interactions, import_data, train_model
